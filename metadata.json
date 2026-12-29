@@ -1,0 +1,6 @@
+{
+  "name": "Kate Coffee — Khung Tết Đinh Mùi 2027",
+  "description": "Ứng dụng chụp ảnh và lồng khung Tết Đinh Mùi 2027 chuẩn studio 1200×1200 của Kate Coffee, tối ưu PWA cho iOS và Android.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
