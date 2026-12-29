@@ -43,6 +43,7 @@ import {
 } from './lib/device';
 import {
   buildDefaultOverlayCanvas,
+  CustomCutoutMode,
   drawFaceGuideOverlay,
   processCustomFrame,
 } from './lib/frameRenderer';
@@ -71,6 +72,7 @@ import {
   GalleryItem,
   PHOTO_CLIP_RADIUS,
   PhotoboothMode,
+  RING_OUTER_RADIUS,
   STORAGE_KEY,
   STRIP_WIDTH,
   ToastKind,
@@ -120,6 +122,7 @@ export default function App() {
   // Layout mode: circular 1:1 or 3/4-shot vertical photo strip
   const [layoutMode, setLayoutMode] = useState<BoothLayoutMode>('single');
   const [stripView, setStripView] = useState<'strip' | 'camera'>('strip');
+  const [stripCircleCutout, setStripCircleCutout] = useState<boolean>(true);
   const [stripPreviews, setStripPreviews] = useState<(string | null)[]>([null, null, null, null]);
   const [activeSequenceSlot, setActiveSequenceSlot] = useState<number | null>(null);
   const [isSequencing, setIsSequencing] = useState<boolean>(false);
@@ -172,13 +175,16 @@ export default function App() {
   const [customFrameStatus, setCustomFrameStatus] = useState<string>(
     'Chưa tải khung tùy chỉnh nào.',
   );
+  const [customCutoutMode, setCustomCutoutMode] = useState<CustomCutoutMode>('auto');
   const [blackThreshold, setBlackThreshold] = useState<number>(32);
   const [edgeFeather, setEdgeFeather] = useState<number>(3);
+  const [customCircleRadius, setCustomCircleRadius] = useState<number>(PHOTO_CLIP_RADIUS);
+  const [customCircleOffsetY, setCustomCircleOffsetY] = useState<number>(
+    CIRCLE_CY - DESIGN_SIZE / 2,
+  );
 
   // View helpers
-  const [focusCircleView, setFocusCircleView] = useState<boolean>(
-    typeof initialPrefs.focusCircleView === 'boolean' ? initialPrefs.focusCircleView : true,
-  );
+  const [focusCircleView, setFocusCircleView] = useState<boolean>(false);
   const [ghostFrame, setGhostFrame] = useState<boolean>(false);
   const [showFaceGuide, setShowFaceGuide] = useState<boolean>(
     typeof initialPrefs.showFaceGuide === 'boolean' ? initialPrefs.showFaceGuide : false,
@@ -205,12 +211,14 @@ export default function App() {
     url: string | null;
     filename: string;
     title: string;
+    isTransparentTemplate: boolean;
   }>({
     isOpen: false,
     blob: null,
     url: null,
     filename: 'kate-coffee-tet-2027.png',
     title: 'Ảnh Kate Coffee 1200×1200',
+    isTransparentTemplate: false,
   });
   const [installModalOpen, setInstallModalOpen] = useState<boolean>(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -278,6 +286,7 @@ export default function App() {
   const renderStateRef = useRef({
     layoutMode,
     stripView,
+    stripCircleCutout,
     activeSequenceSlot,
     mode,
     mirrorCamera,
@@ -298,6 +307,7 @@ export default function App() {
   renderStateRef.current = {
     layoutMode,
     stripView,
+    stripCircleCutout,
     activeSequenceSlot,
     mode,
     mirrorCamera,
@@ -363,7 +373,9 @@ export default function App() {
     (isExport = false) => {
       const hole = getCurrentHole();
       if (!isExport && renderStateRef.current.focusCircleView) {
-        const size = hole.r * 2 + 28;
+        const isDefault =
+          renderStateRef.current.frameMode === 'default' || !customOverlayRef.current;
+        const size = isDefault ? (RING_OUTER_RADIUS + 8) * 2 : (hole.r + 12) * 2;
         return {x: hole.cx - size / 2, y: hole.cy - size / 2, size};
       }
       return {x: 0, y: 0, size: DESIGN_SIZE};
@@ -427,40 +439,83 @@ export default function App() {
         }
       }
 
-      // Subtle rule-of-thirds & golden corner viewfinder marks
-      if (st.showFaceGuide) {
-        ctx.strokeStyle = 'rgba(243, 229, 190, 0.32)';
-        ctx.lineWidth = Math.max(1.5, width * 0.002);
-        ctx.setLineDash([8, 8]);
-        for (const frac of [1 / 3, 2 / 3]) {
-          ctx.beginPath();
-          ctx.moveTo(width * frac, 0);
-          ctx.lineTo(width * frac, height);
-          ctx.moveTo(0, height * frac);
-          ctx.lineTo(width, height * frac);
-          ctx.stroke();
-        }
-        ctx.setLineDash([]);
-      }
+      // Guide grid & circular/rectangular viewfinder frame marks
+      if (st.stripCircleCutout) {
+        const cx = width / 2;
+        const cy = height / 2;
+        const r = Math.min(width, height) / 2;
 
-      const inset = Math.round(width * 0.04);
-      const leg = Math.round(width * 0.06);
-      ctx.strokeStyle = 'rgba(216, 184, 114, 0.85)';
-      ctx.lineWidth = Math.max(2.5, width * 0.0045);
-      ctx.lineCap = 'round';
-      const corners: [number, number, number, number][] = [
-        [inset, inset, 1, 1],
-        [width - inset, inset, -1, 1],
-        [inset, height - inset, 1, -1],
-        [width - inset, height - inset, -1, -1],
-      ];
-      corners.forEach(([cx, cy, dx, dy]) => {
+        if (st.showFaceGuide) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(cx, cy, r - 12, 0, Math.PI * 2);
+          ctx.clip();
+          ctx.strokeStyle = 'rgba(243, 229, 190, 0.32)';
+          ctx.lineWidth = Math.max(1.5, width * 0.002);
+          ctx.setLineDash([8, 8]);
+          for (const frac of [-1 / 3, 1 / 3]) {
+            ctx.beginPath();
+            ctx.moveTo(cx + r * frac, 0);
+            ctx.lineTo(cx + r * frac, height);
+            ctx.moveTo(0, cy + r * frac);
+            ctx.lineTo(width, cy + r * frac);
+            ctx.stroke();
+          }
+          ctx.strokeStyle = 'rgba(216, 184, 114, 0.65)';
+          ctx.lineWidth = Math.max(2, width * 0.003);
+          ctx.beginPath();
+          ctx.ellipse(cx, cy - r * 0.04, r * 0.34, r * 0.46, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Signature double gold circular camera lens rings
+        ctx.strokeStyle = 'rgba(216, 184, 114, 0.92)';
+        ctx.lineWidth = Math.max(3, width * 0.006);
         ctx.beginPath();
-        ctx.moveTo(cx, cy + dy * leg);
-        ctx.lineTo(cx, cy);
-        ctx.lineTo(cx + dx * leg, cy);
+        ctx.arc(cx, cy, r - width * 0.018, 0, Math.PI * 2);
         ctx.stroke();
-      });
+
+        ctx.strokeStyle = 'rgba(243, 229, 190, 0.5)';
+        ctx.lineWidth = Math.max(1.4, width * 0.0024);
+        ctx.beginPath();
+        ctx.arc(cx, cy, r - width * 0.036, 0, Math.PI * 2);
+        ctx.stroke();
+      } else {
+        if (st.showFaceGuide) {
+          ctx.strokeStyle = 'rgba(243, 229, 190, 0.32)';
+          ctx.lineWidth = Math.max(1.5, width * 0.002);
+          ctx.setLineDash([8, 8]);
+          for (const frac of [1 / 3, 2 / 3]) {
+            ctx.beginPath();
+            ctx.moveTo(width * frac, 0);
+            ctx.lineTo(width * frac, height);
+            ctx.moveTo(0, height * frac);
+            ctx.lineTo(width, height * frac);
+            ctx.stroke();
+          }
+          ctx.setLineDash([]);
+        }
+
+        const inset = Math.round(width * 0.04);
+        const leg = Math.round(width * 0.06);
+        ctx.strokeStyle = 'rgba(216, 184, 114, 0.85)';
+        ctx.lineWidth = Math.max(2.5, width * 0.0045);
+        ctx.lineCap = 'round';
+        const corners: [number, number, number, number][] = [
+          [inset, inset, 1, 1],
+          [width - inset, inset, -1, 1],
+          [inset, height - inset, 1, -1],
+          [width - inset, height - inset, -1, -1],
+        ];
+        corners.forEach(([cx, cy, dx, dy]) => {
+          ctx.beginPath();
+          ctx.moveTo(cx, cy + dy * leg);
+          ctx.lineTo(cx, cy);
+          ctx.lineTo(cx + dx * leg, cy);
+          ctx.stroke();
+        });
+      }
 
       ctx.restore();
     },
@@ -477,23 +532,26 @@ export default function App() {
 
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.fillStyle = '#0E291F';
-      ctx.fillRect(0, 0, width, height);
+      // Keep canvas transparent so the hollowed-out center has genuine alpha = 0
+      ctx.clearRect(0, 0, width, height);
 
       ctx.scale(scaleToCanvas, scaleToCanvas);
       ctx.translate(-vp.x, -vp.y);
 
-      const innerBg = ctx.createRadialGradient(hole.cx, hole.cy, 40, hole.cx, hole.cy, hole.r + 8);
-      innerBg.addColorStop(0, '#224C3C');
-      innerBg.addColorStop(1, '#102B20');
-      ctx.fillStyle = innerBg;
-      ctx.beginPath();
-      ctx.arc(hole.cx, hole.cy, hole.r + 4, 0, Math.PI * 2);
-      ctx.fill();
-
       const hasLiveVideo = st.mode === 'live' && videoEl && videoEl.readyState >= 2;
       const hasPhoto = st.mode === 'photo' && photoSourceRef.current;
       const clipToCircle = isExport || !st.ghostFrame;
+
+      // Only draw an inner backing inside the hole when a photo or live camera is present
+      if (hasLiveVideo || hasPhoto) {
+        const innerBg = ctx.createRadialGradient(hole.cx, hole.cy, 40, hole.cx, hole.cy, hole.r + 8);
+        innerBg.addColorStop(0, '#1B3E31');
+        innerBg.addColorStop(1, '#0E261C');
+        ctx.fillStyle = innerBg;
+        ctx.beginPath();
+        ctx.arc(hole.cx, hole.cy, hole.r + 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
       if (hasLiveVideo || hasPhoto) {
         const isVideo = Boolean(hasLiveVideo);
@@ -600,6 +658,8 @@ export default function App() {
       frameThemeId: st.frameThemeId,
       texts: st.texts,
       color: st.color,
+      slotShape: st.stripCircleCutout ? 'circle' : 'rect',
+      transparentEmptySlots: true,
       liveVideo: st.mode === 'live' ? videoRef.current : null,
       activeLiveSlotIndex: liveSlot !== null && liveSlot >= 0 ? liveSlot : null,
       mirrorLive: st.mirrorCamera,
@@ -714,6 +774,29 @@ export default function App() {
     drawPreviewOnce();
   }, [frameThemeId, texts, drawPreviewOnce]);
 
+  // Live-update custom frame cutout whenever geometric circle sliders or cutout mode change
+  useEffect(() => {
+    if (!customFrameRawRef.current || frameMode !== 'custom') return;
+    const result = processCustomFrame(customFrameRawRef.current, {
+      mode: customCutoutMode,
+      threshold: blackThreshold,
+      feather: edgeFeather,
+      circleRadius: customCircleRadius,
+      circleOffsetY: customCircleOffsetY,
+    });
+    customOverlayRef.current = result.canvas;
+    customHoleRef.current = result.hole;
+    drawPreviewOnce();
+  }, [
+    frameMode,
+    customCutoutMode,
+    blackThreshold,
+    edgeFeather,
+    customCircleRadius,
+    customCircleOffsetY,
+    drawPreviewOnce,
+  ]);
+
   // Redraw preview whenever reactive visual settings change
   useEffect(() => {
     if (mode !== 'live' || (isStripMode && stripView === 'strip')) {
@@ -722,6 +805,7 @@ export default function App() {
   }, [
     layoutMode,
     stripView,
+    stripCircleCutout,
     stripPreviews,
     mode,
     mirrorCamera,
@@ -817,6 +901,7 @@ export default function App() {
           frameThemeId: st.frameThemeId,
           texts: st.texts,
           color: st.color,
+          slotShape: st.stripCircleCutout ? 'circle' : 'rect',
           pixelCache: stripPixelCacheRef.current,
           isExport: true,
         });
@@ -907,23 +992,105 @@ export default function App() {
     });
   }, []);
 
+  // Export hollow transparent PNG frame (alpha = 0 in the center cutout)
+  const createTransparentFrameBlob = useCallback((): Promise<{
+    blob: Blob | null;
+    filename: string;
+    title: string;
+  }> => {
+    return new Promise((resolve) => {
+      const st = renderStateRef.current;
+      const stamp = new Date().toISOString().replace(/[:.T-]/g, '').slice(0, 14);
+
+      if (st.layoutMode !== 'single') {
+        const count: 3 | 4 = st.layoutMode === 'strip-4' ? 4 : 3;
+        const out = document.createElement('canvas');
+        out.width = STRIP_WIDTH;
+        out.height = getStripHeight(count);
+        const ctx = out.getContext('2d');
+        if (!ctx) {
+          resolve({blob: null, filename: '', title: ''});
+          return;
+        }
+        renderPhotoStrip(ctx, {
+          slotCount: count,
+          slots: [null, null, null, null],
+          frameThemeId: st.frameThemeId,
+          texts: st.texts,
+          color: st.color,
+          slotShape: st.stripCircleCutout ? 'circle' : 'rect',
+          transparentEmptySlots: true,
+          isExport: true,
+        });
+        out.toBlob(
+          (blob) =>
+            resolve({
+              blob,
+              filename: `kate-coffee-khung-rong-strip-${count}-${stamp}.png`,
+              title: `Khung Rỗng Trong Suốt (${count} Ô Ảnh)`,
+            }),
+          'image/png',
+          1.0,
+        );
+        return;
+      }
+
+      const overlay =
+        st.frameMode === 'custom' && customOverlayRef.current
+          ? customOverlayRef.current
+          : defaultOverlayRef.current || buildDefaultOverlayCanvas(st.frameThemeId, st.texts);
+
+      overlay.toBlob(
+        (blob) =>
+          resolve({
+            blob,
+            filename: `kate-coffee-khung-rong-1200x1200-${stamp}.png`,
+            title: 'Khung Khoét Rỗng PNG 1200×1200',
+          }),
+        'image/png',
+        1.0,
+      );
+    });
+  }, []);
+
   const openSaveModalWith = useCallback(
-    (blob: Blob | null, url: string | null, filename: string, title?: string) => {
+    (
+      blob: Blob | null,
+      url: string | null,
+      filename: string,
+      title?: string,
+      isTransparentTemplate = false,
+    ) => {
       const resolvedTitle =
         title ??
-        (filename.includes('strip-4')
-          ? 'Dải Ảnh Kate Coffee (4 Tấm)'
-          : filename.includes('strip-3')
-            ? 'Dải Ảnh Kate Coffee (3 Tấm)'
-            : 'Ảnh Kate Coffee 1200×1200');
+        (filename.includes('khung-rong')
+          ? 'Khung Khoét Rỗng Trong Suốt PNG'
+          : filename.includes('strip-4')
+            ? 'Dải Ảnh Kate Coffee (4 Tấm)'
+            : filename.includes('strip-3')
+              ? 'Dải Ảnh Kate Coffee (3 Tấm)'
+              : 'Ảnh Kate Coffee 1200×1200');
       lastExportRef.current = {blob, url, filename, title: resolvedTitle};
-      setSaveModalData({isOpen: true, blob, url, filename, title: resolvedTitle});
+      setSaveModalData({
+        isOpen: true,
+        blob,
+        url,
+        filename,
+        title: resolvedTitle,
+        isTransparentTemplate: isTransparentTemplate || filename.includes('khung-rong'),
+      });
     },
     [],
   );
 
   const shareExportBlob = useCallback(
-    (blob: Blob | null, url: string | null, filename: string, title?: string) => {
+    (
+      blob: Blob | null,
+      url: string | null,
+      filename: string,
+      title?: string,
+      isTransparentTemplate = false,
+    ) => {
       if (!blob) return;
       const file = new File([blob], filename || 'kate-coffee-tet-2027.png', {type: 'image/png'});
       if (
@@ -943,15 +1110,60 @@ export default function App() {
           })
           .catch((err: unknown) => {
             if (err instanceof Error && err.name === 'AbortError') return;
-            openSaveModalWith(blob, url, filename, title);
+            openSaveModalWith(blob, url, filename, title, isTransparentTemplate);
             showToast('Hãy nhấn giữ vào ảnh hoặc bấm Tải file PNG để lưu.', 'info');
           });
         return;
       }
-      openSaveModalWith(blob, url, filename, title);
+      openSaveModalWith(blob, url, filename, title, isTransparentTemplate);
       showToast('Hãy nhấn giữ vào ảnh hoặc bấm Tải file PNG để lưu.', 'info');
     },
     [openSaveModalWith, showToast],
+  );
+
+  const handleExportTransparentFrame = useCallback(
+    async (shareImmediately = false) => {
+      triggerHaptic(14);
+      const {blob, filename, title} = await createTransparentFrameBlob();
+      if (!blob) {
+        showToast('Không thể tạo file khung khoét rỗng. Vui lòng thử lại.', 'error');
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const item: GalleryItem = {
+        id: `${Date.now()}-${Math.random()}`,
+        blob,
+        url,
+        filename,
+      };
+      pushToGallery(item);
+
+      if (shareImmediately) {
+        shareExportBlob(blob, url, filename, title, true);
+        return;
+      }
+
+      if (isIOS() || (isMobileLike() && (isInIframe() || isBlobOrigin() || isInAppWebView()))) {
+        openSaveModalWith(blob, url, filename, title, true);
+        showToast('Đã tạo khung khoét rỗng trong suốt! Hãy tải hoặc lưu về máy.', 'success');
+        return;
+      }
+
+      try {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        a.rel = 'noopener';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        showToast('Đã tải khung PNG khoét rỗng phần giữa (trong suốt)!', 'success');
+        openSaveModalWith(blob, url, filename, title, true);
+      } catch {
+        openSaveModalWith(blob, url, filename, title, true);
+      }
+    },
+    [createTransparentFrameBlob, openSaveModalWith, pushToGallery, shareExportBlob, showToast],
   );
 
   const handleDownload = useCallback(async () => {
@@ -963,7 +1175,7 @@ export default function App() {
     pushToGallery(item);
 
     if (isIOS() || (isMobileLike() && (isInIframe() || isBlobOrigin() || isInAppWebView()))) {
-      openSaveModalWith(item.blob, item.url, item.filename, title);
+      openSaveModalWith(item.blob, item.url, item.filename, title, false);
       showToast(`Đã tạo ${title}! Chọn Lưu vào Ảnh hoặc nhấn giữ hình.`, 'info');
       return;
     }
@@ -978,10 +1190,10 @@ export default function App() {
       document.body.removeChild(a);
       showToast(`Đã tải xuống ${title} PNG!`, 'success');
       if (isInIframe() || isBlobOrigin()) {
-        openSaveModalWith(item.blob, item.url, item.filename, title);
+        openSaveModalWith(item.blob, item.url, item.filename, title, false);
       }
     } catch {
-      openSaveModalWith(item.blob, item.url, item.filename, title);
+      openSaveModalWith(item.blob, item.url, item.filename, title, false);
     }
   }, [openSaveModalWith, prepareExport, pushToGallery, showToast]);
 
@@ -990,7 +1202,13 @@ export default function App() {
     const prepared = await prepareExport();
     if (!prepared) return;
     pushToGallery(prepared.item);
-    shareExportBlob(prepared.item.blob, prepared.item.url, prepared.item.filename, prepared.title);
+    shareExportBlob(
+      prepared.item.blob,
+      prepared.item.url,
+      prepared.item.filename,
+      prepared.title,
+      false,
+    );
   }, [prepareExport, pushToGallery, shareExportBlob]);
 
   // Camera controls
@@ -1156,11 +1374,11 @@ export default function App() {
     filteredCacheRef.current = null;
     renderStateRef.current.mode = 'photo';
     renderStateRef.current.mirrorCamera = false;
-    renderStateRef.current.focusCircleView = true;
+    renderStateRef.current.focusCircleView = false;
 
     setMode('photo');
     setMirrorCamera(false);
-    setFocusCircleView(true);
+    setFocusCircleView(false);
 
     requestAnimationFrame(() => {
       drawPreviewOnce();
@@ -1456,16 +1674,16 @@ export default function App() {
         filteredCacheRef.current = null;
         renderStateRef.current.mode = 'photo';
         renderStateRef.current.mirrorCamera = false;
-        renderStateRef.current.focusCircleView = true;
+        renderStateRef.current.focusCircleView = false;
 
         setMode('photo');
         setMirrorCamera(false);
-        setFocusCircleView(true);
+        setFocusCircleView(false);
         resetTransform();
         requestAnimationFrame(() => drawPreviewOnce());
         flashGestureHint();
         triggerHaptic(12);
-        showToast('Đã lồng ảnh vào khung! Kéo/chụm để căn góc.', 'success');
+        showToast('Đã lồng ảnh vào vùng khoét tròn! Kéo/chụm để căn góc.', 'success');
       };
       img.onerror = () => {
         URL.revokeObjectURL(objUrl);
@@ -1492,21 +1710,26 @@ export default function App() {
       img.onload = () => {
         URL.revokeObjectURL(objUrl);
         customFrameRawRef.current = img;
-        const result = processCustomFrame(img, blackThreshold, edgeFeather);
+        const result = processCustomFrame(img, {
+          mode: customCutoutMode,
+          threshold: blackThreshold,
+          feather: edgeFeather,
+          circleRadius: customCircleRadius,
+          circleOffsetY: customCircleOffsetY,
+        });
         customOverlayRef.current = result.canvas;
         customHoleRef.current = result.hole;
         renderStateRef.current.frameMode = 'custom';
         setFrameMode('custom');
-        setCustomFrameStatus(
-          result.ok
-            ? `Đã tách xong vùng tròn đen từ "${file.name}".`
-            : `Đã tải "${file.name}" (hãy tăng Ngưỡng tách vùng đen nếu chưa trong suốt).`,
-        );
+        const methodDesc =
+          result.methodUsed === 'alpha'
+            ? 'giữ nguyên vùng khoét trong suốt sẵn có'
+            : result.methodUsed === 'flood'
+              ? 'đã tự động tách rỗng vùng màu giữa'
+              : 'đã khoét tròn trong suốt chuẩn tâm';
+        setCustomFrameStatus(`Đã áp dụng "${file.name}" (${methodDesc}).`);
         requestAnimationFrame(() => drawPreviewOnce());
-        showToast(
-          result.ok ? 'Đã áp dụng khung gốc và tách vùng tròn!' : 'Hãy kéo tăng ngưỡng tách nền đen.',
-          result.ok ? 'success' : 'warn',
-        );
+        showToast(`Đã khoét rỗng phần giữa khung (${methodDesc})!`, 'success');
       };
       img.onerror = () => {
         URL.revokeObjectURL(objUrl);
@@ -1514,7 +1737,15 @@ export default function App() {
       };
       img.src = objUrl;
     },
-    [blackThreshold, drawPreviewOnce, edgeFeather, showToast],
+    [
+      blackThreshold,
+      customCircleOffsetY,
+      customCircleRadius,
+      customCutoutMode,
+      drawPreviewOnce,
+      edgeFeather,
+      showToast,
+    ],
   );
 
   // Switch between Single 1:1, 3-Shot Strip, and 4-Shot Strip
@@ -1981,165 +2212,188 @@ export default function App() {
               })}
             </div>
 
-            {/* STUDIO CANVAS STAGE */}
-            <div
-              ref={stageWrapperRef}
-              onPointerDown={handleStagePointerDown}
-              onPointerMove={handleStagePointerMove}
-              onPointerUp={handleStagePointerEnd}
-              onPointerCancel={handleStagePointerEnd}
-              onDragEnter={(e) => {
-                e.preventDefault();
-                dragCounterRef.current += 1;
-                setIsDropActive(true);
-              }}
-              onDragOver={(e) => e.preventDefault()}
-              onDragLeave={() => {
-                dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
-                if (dragCounterRef.current === 0) setIsDropActive(false);
-              }}
-              onDrop={(e) => {
-                e.preventDefault();
-                dragCounterRef.current = 0;
-                setIsDropActive(false);
-                loadPhotoFiles(e.dataTransfer.files);
-              }}
-              className={`stage-surface relative w-full max-w-[390px] sm:max-w-[500px] lg:max-w-[600px] rounded-[26px] sm:rounded-3xl overflow-hidden border border-kate-gold/35 bg-kate-deep shadow-[0_22px_56px_rgba(0,0,0,0.58)] ${
-                isStripMode
-                  ? stripView === 'camera' && mode === 'live'
-                    ? 'aspect-[680/450]'
-                    : 'py-4 px-3 sm:py-5 sm:px-6 flex items-center justify-center min-h-[420px] sm:min-h-[520px]'
-                  : `aspect-square ${hasSingleMedia ? (isDraggingStage ? 'cursor-grabbing' : 'cursor-grab') : ''}`
-              }`}
-            >
-              {/* Render Single 1:1 Canvas OR Live Strip Viewfinder Canvas */}
-              {(!isStripMode || (stripView === 'camera' && mode === 'live')) && (
-                <canvas ref={previewCanvasRef} className="block w-full h-full" />
-              )}
-
-              {/* Render Vertical Classic Photo Strip Canvas */}
-              {isStripMode && !(stripView === 'camera' && mode === 'live') && (
-                <canvas
-                  ref={stripCanvasRef}
-                  className="block max-h-[500px] sm:max-h-[580px] w-auto max-w-full rounded-xl shadow-[0_14px_40px_rgba(0,0,0,0.65)] border border-kate-gold/25"
-                />
-              )}
-
-              {/* Top-left Stage Label */}
-              <div className="pointer-events-none absolute top-2.5 left-2.5 z-10 px-2.5 py-1 rounded-lg bg-black/60 backdrop-blur-sm border border-kate-gold/30 text-[11px] font-medium text-kate-goldLight tabular-nums">
+            {/* Quiet Stage Status Row (never clipped by circular camera mask) */}
+            <div className="w-full max-w-[390px] sm:max-w-[500px] lg:max-w-[600px] flex items-center justify-between gap-2 px-1 text-[11px] sm:text-xs">
+              <span className="text-kate-goldLight/85 font-medium truncate tabular-nums">
                 {isStripMode
                   ? stripView === 'camera' && mode === 'live'
                     ? activeSequenceSlot !== null
                       ? `Đang chụp tấm ${activeSequenceSlot + 1} / ${stripSlotCount}`
-                      : `Camera dải ${stripSlotCount} tấm`
-                    : `Dải ảnh ${stripSlotCount} tấm · ${STRIP_WIDTH}×${getStripHeight(stripSlotCount)}`
+                      : `Khuôn hình Camera ${stripCircleCutout ? 'tròn' : 'ngang'} · Dải ${stripSlotCount} tấm`
+                    : `Dải ảnh ${stripSlotCount} ô khoét rỗng · ${STRIP_WIDTH}×${getStripHeight(stripSlotCount)}`
                   : focusCircleView
-                    ? 'Đang cắt rõ camera'
-                    : 'Xem đầy đủ khung'}
-              </div>
+                    ? 'Khuôn hình Camera tròn · Xuất đủ 1200×1200'
+                    : hasSingleMedia
+                      ? 'Đã lồng ảnh vào vùng khoét tròn · 1200×1200'
+                      : 'Khung đã khoét rỗng phần giữa (trong suốt) · 1200×1200'}
+              </span>
 
-              {/* Top-right Timer / Sequence Status */}
-              {mode === 'live' && !isStripMode && timerSeconds > 0 && (
-                <div className="pointer-events-none absolute top-2.5 right-2.5 z-10 px-2.5 py-1 rounded-lg bg-kate-crimson/90 backdrop-blur-sm border border-kate-gold/40 text-[11px] font-semibold text-white tabular-nums">
-                  Hẹn giờ: {timerSeconds}s
-                </div>
-              )}
-
-              {isStripMode && mode === 'live' && (
-                <div className="pointer-events-none absolute top-2.5 right-2.5 z-10 px-2.5 py-1 rounded-lg bg-kate-crimson/90 backdrop-blur-sm border border-kate-gold/40 text-[11px] font-semibold text-white tabular-nums">
-                  Đếm ngược: {timerSeconds > 0 ? timerSeconds : 3}s / tấm
-                </div>
-              )}
-
-              {/* Empty Circular Trigger (Single Mode) */}
-              {!isStripMode && !hasSingleMedia && (
-                <div
-                  className="absolute inset-0 z-10 flex items-center justify-center pointer-events-none transition-all duration-200"
-                  style={{paddingBottom: focusCircleView ? '0%' : '3.5%'}}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (liveCameraBlocked) openNativeCamera();
-                      else void openCamera(false);
-                    }}
-                    className="pointer-events-auto aspect-square rounded-full flex flex-col items-center justify-center text-center p-4 sm:p-6 gap-2 bg-kate-bg/45 hover:bg-kate-bg/35 backdrop-blur-[2px] border border-dashed border-kate-gold/70 transition active:scale-[0.97]"
-                    style={{width: focusCircleView ? '78%' : '54%'}}
-                  >
-                    <div className="w-12 h-12 sm:w-16 sm:h-16 rounded-2xl bg-kate-gold/20 border border-kate-gold/55 flex items-center justify-center text-kate-goldLight shadow-lg">
-                      <Camera className="w-6 h-6 sm:w-8 sm:h-8" />
-                    </div>
-                    <p className="font-serif font-bold text-kate-goldLight text-base sm:text-xl leading-snug">
-                      {liveCameraBlocked ? 'Chạm chụp bằng Camera máy' : 'Chạm mở Camera'}
-                    </p>
-                    <p className="text-[11px] sm:text-xs text-kate-goldLight/85 max-w-[230px] leading-relaxed">
-                      {liveCameraBlocked
-                        ? 'Hoặc chọn ảnh có sẵn trong thư viện để ghép vào khung'
-                        : isMobileLike()
-                          ? 'Hoặc chọn ảnh từ máy để ghép vào khung Tết Đinh Mùi 2027'
-                          : 'Hoặc kéo-thả / Ctrl+V ảnh để lồng vào khung Tết Đinh Mùi 2027'}
-                    </p>
-                  </button>
-                </div>
-              )}
-
-              {/* Sequence Pose Prompt Banner */}
-              {sequenceStatusText && countdownValue === null && (
-                <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 z-20 px-4 py-1.5 rounded-xl bg-black/78 backdrop-blur-md border border-kate-gold/45 text-xs sm:text-sm font-semibold text-kate-goldLight whitespace-nowrap">
-                  {sequenceStatusText}
-                </div>
-              )}
-
-              {/* Gesture Hint (Single Mode) */}
-              {!isStripMode && (
-                <div
-                  className={`pointer-events-none transition-opacity duration-300 absolute bottom-2.5 left-1/2 -translate-x-1/2 z-10 px-3 py-1 rounded-lg bg-black/70 backdrop-blur-sm border border-kate-gold/30 text-[11px] text-kate-goldLight whitespace-nowrap ${
-                    gestureHintVisible ? 'opacity-100' : 'opacity-0'
-                  }`}
-                >
-                  {isMobileLike()
-                    ? 'Kéo để căn góc · Chụm 2 ngón phóng to · Chạm đúp căn giữa'
-                    : 'Kéo để căn góc · Cuộn chuột phóng to · Nhấp đúp căn giữa'}
-                </div>
-              )}
-
-              {/* Countdown Overlay (3 -> 2 -> 1 without ever flashing 0) */}
-              {countdownValue !== null && (
-                <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-black/38 backdrop-blur-[1px]">
-                  {isStripMode && activeSequenceSlot !== null && (
-                    <span className="px-3 py-1 rounded-lg bg-kate-bg/85 border border-kate-gold/45 text-xs sm:text-sm font-semibold text-kate-goldLight tabular-nums">
-                      Tấm {activeSequenceSlot + 1} / {stripSlotCount}
-                    </span>
-                  )}
-                  <span
-                    key={`${activeSequenceSlot ?? 'single'}-${countdownValue}`}
-                    className="countdown-pop font-serif font-bold text-8xl sm:text-9xl text-kate-goldLight drop-shadow-[0_8px_24px_rgba(0,0,0,0.85)] tabular-nums"
-                  >
-                    {countdownValue}
-                  </span>
-                </div>
-              )}
-
-              {/* Shutter Flash Overlay */}
-              {flashKey > 0 && (
-                <div
-                  key={flashKey}
-                  className="flash-active pointer-events-none absolute inset-0 z-30 bg-white"
-                />
-              )}
-
-              {/* Drag-and-Drop Overlay */}
-              {isDropActive && (
-                <div className="pointer-events-none absolute inset-0 z-30 bg-kate-bg/85 backdrop-blur-sm border-2 border-dashed border-kate-gold flex flex-col items-center justify-center gap-2 text-kate-goldLight rounded-3xl">
-                  <Upload className="w-10 h-10 text-kate-gold" />
-                  <p className="font-semibold text-sm sm:text-base">
-                    {isStripMode
-                      ? `Thả 1–${stripSlotCount} ảnh vào đây để ghép dải ảnh`
-                      : 'Thả ảnh vào đây để lồng khung'}
-                  </p>
-                </div>
+              {mode === 'live' && (isStripMode || timerSeconds > 0) && (
+                <span className="shrink-0 font-semibold text-kate-gold tabular-nums whitespace-nowrap">
+                  {isStripMode
+                    ? `Đếm ngược: ${timerSeconds > 0 ? timerSeconds : 3}s/tấm`
+                    : `Hẹn giờ: ${timerSeconds}s`}
+                </span>
               )}
             </div>
+
+            {/* STUDIO CANVAS STAGE (transparent checkerboard shows through hollowed-out center) */}
+            {(() => {
+              const isCircularCameraStage =
+                (!isStripMode && focusCircleView) ||
+                (isStripMode && stripView === 'camera' && mode === 'live' && stripCircleCutout);
+
+              return (
+                <div
+                  ref={stageWrapperRef}
+                  onPointerDown={handleStagePointerDown}
+                  onPointerMove={handleStagePointerMove}
+                  onPointerUp={handleStagePointerEnd}
+                  onPointerCancel={handleStagePointerEnd}
+                  onDragEnter={(e) => {
+                    e.preventDefault();
+                    dragCounterRef.current += 1;
+                    setIsDropActive(true);
+                  }}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDragLeave={() => {
+                    dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+                    if (dragCounterRef.current === 0) setIsDropActive(false);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    dragCounterRef.current = 0;
+                    setIsDropActive(false);
+                    loadPhotoFiles(e.dataTransfer.files);
+                  }}
+                  className={`stage-surface relative w-full overflow-hidden ${
+                    !isStripMode && !hasSingleMedia ? 'transparency-grid' : 'bg-kate-deep'
+                  } transition-[border-radius] duration-200 ${
+                    isCircularCameraStage
+                      ? `max-w-[356px] sm:max-w-[460px] lg:max-w-[540px] aspect-square rounded-full border-2 border-kate-gold/60 shadow-[0_24px_64px_rgba(0,0,0,0.68),0_0_0_6px_rgba(216,184,114,0.12)] ${
+                          !isStripMode && hasSingleMedia
+                            ? isDraggingStage
+                              ? 'cursor-grabbing'
+                              : 'cursor-grab'
+                            : ''
+                        }`
+                      : `max-w-[390px] sm:max-w-[500px] lg:max-w-[600px] rounded-[26px] sm:rounded-3xl border border-kate-gold/35 shadow-[0_22px_56px_rgba(0,0,0,0.58)] ${
+                          isStripMode
+                            ? stripView === 'camera' && mode === 'live'
+                              ? 'aspect-[680/450]'
+                              : 'py-4 px-3 sm:py-5 sm:px-6 flex items-center justify-center min-h-[420px] sm:min-h-[520px]'
+                            : `aspect-square ${hasSingleMedia ? (isDraggingStage ? 'cursor-grabbing' : 'cursor-grab') : ''}`
+                        }`
+                  }`}
+                >
+                  {/* Render Single 1:1 Canvas OR Live Strip Viewfinder Canvas */}
+                  {(!isStripMode || (stripView === 'camera' && mode === 'live')) && (
+                    <canvas ref={previewCanvasRef} className="block w-full h-full" />
+                  )}
+
+                  {/* Render Vertical Classic Photo Strip Canvas (transparency grid shows through hollow slots) */}
+                  {isStripMode && !(stripView === 'camera' && mode === 'live') && (
+                    <canvas
+                      ref={stripCanvasRef}
+                      className="block max-h-[500px] sm:max-h-[580px] w-auto max-w-full rounded-xl shadow-[0_14px_40px_rgba(0,0,0,0.65)] border border-kate-gold/25 transparency-grid"
+                    />
+                  )}
+
+                  {/* Empty Circular Trigger inside the hollowed-out transparent window (Single Mode) */}
+                  {!isStripMode && !hasSingleMedia && (
+                    <div
+                      className="absolute inset-0 z-10 flex items-center justify-center pointer-events-none transition-all duration-200"
+                      style={{paddingBottom: focusCircleView ? '0%' : '4.5%'}}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (liveCameraBlocked) openNativeCamera();
+                          else void openCamera(false);
+                        }}
+                        className="pointer-events-auto aspect-square rounded-full flex flex-col items-center justify-center text-center p-4 sm:p-6 gap-1.5 sm:gap-2 bg-kate-bg/20 hover:bg-kate-bg/35 border border-dashed border-kate-gold/75 transition active:scale-[0.97]"
+                        style={{width: focusCircleView ? '86%' : '56%'}}
+                      >
+                        <div className="w-11 h-11 sm:w-14 sm:h-14 rounded-2xl bg-kate-bg/65 border border-kate-gold/60 flex items-center justify-center text-kate-goldLight shadow-lg backdrop-blur-xs">
+                          <Camera className="w-5 h-5 sm:w-7 sm:h-7" />
+                        </div>
+                        <p className="font-serif font-bold text-kate-goldLight text-sm sm:text-lg leading-snug drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]">
+                          {liveCameraBlocked ? 'Chạm chụp Camera máy' : 'Vùng rỗng · Chạm lồng ảnh'}
+                        </p>
+                        <p className="text-[11px] sm:text-xs text-kate-goldLight/90 max-w-[210px] leading-snug drop-shadow-[0_1px_6px_rgba(0,0,0,0.9)]">
+                          {liveCameraBlocked
+                            ? 'Mở Camera máy hoặc chọn ảnh có sẵn lồng vào khung'
+                            : isMobileLike()
+                              ? 'Mở Camera hoặc bấm Chọn ảnh để lồng vào vùng tròn rỗng'
+                              : 'Mở Camera, kéo-thả hoặc Ctrl+V ảnh vào vùng khoét tròn'}
+                        </p>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Sequence Pose Prompt Banner */}
+                  {sequenceStatusText && countdownValue === null && (
+                    <div className="pointer-events-none absolute bottom-6 left-1/2 -translate-x-1/2 z-20 px-4 py-1.5 rounded-xl bg-black/80 backdrop-blur-md border border-kate-gold/45 text-xs sm:text-sm font-semibold text-kate-goldLight whitespace-nowrap">
+                      {sequenceStatusText}
+                    </div>
+                  )}
+
+                  {/* Gesture Hint (Single Mode) */}
+                  {!isStripMode && (
+                    <div
+                      className={`pointer-events-none transition-opacity duration-300 absolute left-1/2 -translate-x-1/2 z-10 px-3 py-1 rounded-lg bg-black/75 backdrop-blur-sm border border-kate-gold/30 text-[11px] text-kate-goldLight whitespace-nowrap ${
+                        isCircularCameraStage ? 'bottom-7' : 'bottom-2.5'
+                      } ${gestureHintVisible ? 'opacity-100' : 'opacity-0'}`}
+                    >
+                      {isMobileLike()
+                        ? 'Kéo để căn góc · Chụm 2 ngón phóng to · Chạm đúp căn giữa'
+                        : 'Kéo để căn góc · Cuộn chuột phóng to · Nhấp đúp căn giữa'}
+                    </div>
+                  )}
+
+                  {/* Countdown Overlay (3 -> 2 -> 1 without ever flashing 0) */}
+                  {countdownValue !== null && (
+                    <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-black/38 backdrop-blur-[1px]">
+                      {isStripMode && activeSequenceSlot !== null && (
+                        <span className="px-3 py-1 rounded-lg bg-kate-bg/85 border border-kate-gold/45 text-xs sm:text-sm font-semibold text-kate-goldLight tabular-nums">
+                          Tấm {activeSequenceSlot + 1} / {stripSlotCount}
+                        </span>
+                      )}
+                      <span
+                        key={`${activeSequenceSlot ?? 'single'}-${countdownValue}`}
+                        className="countdown-pop font-serif font-bold text-8xl sm:text-9xl text-kate-goldLight drop-shadow-[0_8px_24px_rgba(0,0,0,0.85)] tabular-nums"
+                      >
+                        {countdownValue}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Shutter Flash Overlay */}
+                  {flashKey > 0 && (
+                    <div
+                      key={flashKey}
+                      className="flash-active pointer-events-none absolute inset-0 z-30 bg-white"
+                    />
+                  )}
+
+                  {/* Drag-and-Drop Overlay */}
+                  {isDropActive && (
+                    <div
+                      className={`pointer-events-none absolute inset-0 z-30 bg-kate-bg/85 backdrop-blur-sm border-2 border-dashed border-kate-gold flex flex-col items-center justify-center gap-2 text-kate-goldLight ${
+                        isCircularCameraStage ? 'rounded-full' : 'rounded-3xl'
+                      }`}
+                    >
+                      <Upload className="w-10 h-10 text-kate-gold" />
+                      <p className="font-semibold text-sm sm:text-base text-center px-6">
+                        {isStripMode
+                          ? `Thả 1–${stripSlotCount} ảnh vào đây để ghép dải ảnh`
+                          : 'Thả ảnh vào đây để lồng khung tròn'}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Strip Mode Filmstrip Slot Manager */}
             {isStripMode && (
@@ -2195,8 +2449,12 @@ export default function App() {
                         : 'bg-kate-card/85 text-kate-goldLight border-kate-gold/30 hover:bg-kate-cardSoft'
                     }`}
                   >
-                    <Search className="w-3.5 h-3.5 shrink-0" />
-                    <span>{focusCircleView ? 'Xem đủ khung' : 'Cắt rõ camera'}</span>
+                    {focusCircleView ? (
+                      <Search className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <Circle className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>{focusCircleView ? 'Xem đủ khung' : 'Khuôn tròn Camera'}</span>
                   </button>
 
                   <button
@@ -2213,25 +2471,40 @@ export default function App() {
                   </button>
                 </>
               ) : (
-                mode === 'live' && (
+                <>
                   <button
                     type="button"
-                    onClick={() => {
-                      const next = stripView === 'camera' ? 'strip' : 'camera';
-                      renderStateRef.current.stripView = next;
-                      setStripView(next);
-                      requestAnimationFrame(() => drawPreviewOnce());
-                    }}
+                    onClick={() => setStripCircleCutout((v) => !v)}
                     className={`shrink-0 px-3 py-1.5 rounded-xl border text-[11px] sm:text-xs font-medium transition flex items-center gap-1.5 whitespace-nowrap ${
-                      stripView === 'strip'
+                      stripCircleCutout
                         ? 'bg-kate-gold text-kate-bg border-kate-gold'
                         : 'bg-kate-card/85 text-kate-goldLight border-kate-gold/30 hover:bg-kate-cardSoft'
                     }`}
                   >
-                    <LayoutList className="w-3.5 h-3.5 shrink-0" />
-                    <span>{stripView === 'camera' ? 'Xem dải ảnh' : 'Xem khung Camera'}</span>
+                    <Circle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{stripCircleCutout ? 'Khuôn tròn' : 'Khung chữ nhật'}</span>
                   </button>
-                )
+
+                  {mode === 'live' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = stripView === 'camera' ? 'strip' : 'camera';
+                        renderStateRef.current.stripView = next;
+                        setStripView(next);
+                        requestAnimationFrame(() => drawPreviewOnce());
+                      }}
+                      className={`shrink-0 px-3 py-1.5 rounded-xl border text-[11px] sm:text-xs font-medium transition flex items-center gap-1.5 whitespace-nowrap ${
+                        stripView === 'strip'
+                          ? 'bg-kate-gold text-kate-bg border-kate-gold'
+                          : 'bg-kate-card/85 text-kate-goldLight border-kate-gold/30 hover:bg-kate-cardSoft'
+                      }`}
+                    >
+                      <LayoutList className="w-3.5 h-3.5 shrink-0" />
+                      <span>{stripView === 'camera' ? 'Xem dải ảnh' : 'Xem khung Camera'}</span>
+                    </button>
+                  )}
+                </>
               )}
 
               <button
@@ -2400,26 +2673,32 @@ export default function App() {
               </div>
             </div>
 
-            {/* EXPORT & SHARE ACTION ROW */}
+            {/* EXPORT & SHARE ACTION ROW (exports composited photo OR hollow transparent PNG frame when empty) */}
             <div className="w-full max-w-[390px] sm:max-w-[500px] lg:max-w-[600px] grid grid-cols-2 gap-2.5">
               <button
                 type="button"
-                disabled={!hasExportableMedia || isSequencing}
-                onClick={() => void handleDownload()}
+                disabled={isSequencing}
+                onClick={() => {
+                  if (hasExportableMedia) void handleDownload();
+                  else void handleExportTransparentFrame(false);
+                }}
                 className="touch-target px-3.5 py-3 rounded-2xl bg-kate-crimson/95 hover:bg-kate-crimson text-white font-semibold text-xs sm:text-sm border border-kate-gold/40 shadow-lg transition flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
               >
                 <Download className="w-4 h-4 shrink-0" />
-                <span>{exportButtonLabel}</span>
+                <span>{hasExportableMedia ? exportButtonLabel : 'Tải khung rỗng PNG'}</span>
               </button>
 
               <button
                 type="button"
-                disabled={!hasExportableMedia || isSequencing}
-                onClick={() => void handleShare()}
+                disabled={isSequencing}
+                onClick={() => {
+                  if (hasExportableMedia) void handleShare();
+                  else void handleExportTransparentFrame(true);
+                }}
                 className="touch-target px-3.5 py-3 rounded-2xl border border-kate-gold/40 bg-kate-cardSoft/95 hover:bg-kate-cardSoft text-kate-goldLight font-semibold text-xs sm:text-sm transition flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
               >
                 <Share2 className="w-4 h-4 shrink-0 text-kate-gold" />
-                <span>Chia sẻ / Lưu Ảnh</span>
+                <span>{hasExportableMedia ? 'Chia sẻ / Lưu Ảnh' : 'Chia sẻ khung rỗng'}</span>
               </button>
             </div>
 
@@ -2487,28 +2766,33 @@ export default function App() {
               setFrameThemeId('emerald');
             }}
             customFrameStatus={customFrameStatus}
+            customCutoutMode={customCutoutMode}
+            onCustomCutoutModeChange={setCustomCutoutMode}
             blackThreshold={blackThreshold}
             onBlackThresholdChange={setBlackThreshold}
             edgeFeather={edgeFeather}
             onEdgeFeatherChange={setEdgeFeather}
+            customCircleRadius={customCircleRadius}
+            onCustomCircleRadiusChange={setCustomCircleRadius}
+            customCircleOffsetY={customCircleOffsetY}
+            onCustomCircleOffsetYChange={setCustomCircleOffsetY}
             onTriggerCustomFrameUpload={() => customFrameInputRef.current?.click()}
             onReprocessCustomFrame={() => {
               if (!customFrameRawRef.current) {
                 showToast('Hãy chọn file khung ảnh trước nhé.', 'warn');
                 return;
               }
-              const result = processCustomFrame(
-                customFrameRawRef.current,
-                blackThreshold,
-                edgeFeather,
-              );
+              const result = processCustomFrame(customFrameRawRef.current, {
+                mode: customCutoutMode,
+                threshold: blackThreshold,
+                feather: edgeFeather,
+                circleRadius: customCircleRadius,
+                circleOffsetY: customCircleOffsetY,
+              });
               customOverlayRef.current = result.canvas;
               customHoleRef.current = result.hole;
               drawPreviewOnce();
-              showToast(
-                result.ok ? 'Đã tách lại nền đen.' : 'Chưa tìm thấy vùng đen ở tâm khung.',
-                result.ok ? 'success' : 'warn',
-              );
+              showToast('Đã khoét rỗng lại phần giữa khung!', 'success');
             }}
             onRemoveCustomFrame={() => {
               customFrameRawRef.current = null;
@@ -2516,6 +2800,7 @@ export default function App() {
               setFrameMode('default');
               setCustomFrameStatus('Chưa tải khung tùy chỉnh nào.');
             }}
+            onExportTransparentFrame={() => void handleExportTransparentFrame(false)}
             gallery={gallery}
             onSelectGalleryItem={(item) =>
               openSaveModalWith(item.blob, item.url, item.filename)
@@ -2537,6 +2822,7 @@ export default function App() {
         imageUrl={saveModalData.url}
         filename={saveModalData.filename}
         title={saveModalData.title}
+        isTransparentTemplate={saveModalData.isTransparentTemplate}
         onClose={() => setSaveModalData((prev) => ({...prev, isOpen: false}))}
         onShare={() =>
           shareExportBlob(
@@ -2544,6 +2830,7 @@ export default function App() {
             saveModalData.url ?? lastExportRef.current.url,
             saveModalData.filename || lastExportRef.current.filename,
             saveModalData.title || lastExportRef.current.title,
+            saveModalData.isTransparentTemplate,
           )
         }
       />

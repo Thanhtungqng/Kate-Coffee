@@ -204,7 +204,7 @@ function drawRoundedRectPath(
   ctx.closePath();
 }
 
-function drawCoverPhotoInRect(
+function drawCoverPhotoInSlot(
   ctx: CanvasRenderingContext2D,
   source: HTMLImageElement | HTMLCanvasElement | HTMLVideoElement,
   x: number,
@@ -213,6 +213,7 @@ function drawCoverPhotoInRect(
   h: number,
   color: ColorAdjustState,
   mirror: boolean,
+  isCircle: boolean,
   pixelCache?: Map<object, {key: string; canvas: HTMLCanvasElement}>,
 ): void {
   const isVideo = typeof HTMLVideoElement !== 'undefined' && source instanceof HTMLVideoElement;
@@ -247,13 +248,21 @@ function drawCoverPhotoInRect(
 
   if (!sw || !sh) return;
 
-  const scale = Math.max(w / sw, h / sh);
+  const targetW = isCircle ? h : w;
+  const targetH = h;
+  const scale = Math.max(targetW / sw, targetH / sh);
   const dw = sw * scale;
   const dh = sh * scale;
 
   ctx.save();
-  drawRoundedRectPath(ctx, x, y, w, h, 14);
-  ctx.clip();
+  if (isCircle) {
+    ctx.beginPath();
+    ctx.arc(x + w / 2, y + h / 2, h / 2 - 6, 0, Math.PI * 2);
+    ctx.clip();
+  } else {
+    drawRoundedRectPath(ctx, x, y, w, h, 14);
+    ctx.clip();
+  }
 
   ctx.translate(x + w / 2, y + h / 2);
   if (mirror) ctx.scale(-1, 1);
@@ -285,6 +294,8 @@ export interface RenderStripOptions {
   frameThemeId: string;
   texts: FrameTexts;
   color: ColorAdjustState;
+  slotShape?: 'circle' | 'rect';
+  transparentEmptySlots?: boolean;
   liveVideo?: HTMLVideoElement | null;
   activeLiveSlotIndex?: number | null;
   mirrorLive?: boolean;
@@ -302,6 +313,8 @@ export function renderPhotoStrip(
     frameThemeId,
     texts,
     color,
+    slotShape = 'circle',
+    transparentEmptySlots = true,
     liveVideo = null,
     activeLiveSlotIndex = null,
     mirrorLive = false,
@@ -309,6 +322,7 @@ export function renderPhotoStrip(
     isExport = false,
   } = options;
 
+  const isCircle = slotShape === 'circle';
   const width = STRIP_WIDTH;
   const height = getStripHeight(slotCount);
   const theme = FRAME_THEMES.find((t) => t.id === frameThemeId) || FRAME_THEMES[0];
@@ -316,6 +330,7 @@ export function renderPhotoStrip(
 
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, width, height);
 
   // Festive studio backdrop
   const bgGrad = ctx.createLinearGradient(0, 0, width, height);
@@ -390,19 +405,24 @@ export function renderPhotoStrip(
       activeLiveSlotIndex === i &&
       liveVideo !== null &&
       liveVideo.readyState >= 2;
+    const slotCx = width / 2;
+    const slotCy = slotY + STRIP_SLOT_HEIGHT / 2;
+    const circleRadius = STRIP_SLOT_HEIGHT / 2 - 6;
 
-    // Inner recessed slot background
+    // Punch a genuine transparent cutout in each photo slot
     ctx.save();
-    drawRoundedRectPath(ctx, slotX, slotY, STRIP_SLOT_WIDTH, STRIP_SLOT_HEIGHT, 14);
-    const slotBg = ctx.createLinearGradient(slotX, slotY, slotX, slotY + STRIP_SLOT_HEIGHT);
-    slotBg.addColorStop(0, theme.id === 'ivory' ? '#1A4433' : '#183C2E');
-    slotBg.addColorStop(1, theme.id === 'ivory' ? '#102C21' : '#0D241B');
-    ctx.fillStyle = slotBg;
+    ctx.globalCompositeOperation = 'destination-out';
+    if (isCircle) {
+      ctx.beginPath();
+      ctx.arc(slotCx, slotCy, circleRadius, 0, Math.PI * 2);
+    } else {
+      drawRoundedRectPath(ctx, slotX, slotY, STRIP_SLOT_WIDTH, STRIP_SLOT_HEIGHT, 14);
+    }
     ctx.fill();
     ctx.restore();
 
     if (isLiveTarget && liveVideo) {
-      drawCoverPhotoInRect(
+      drawCoverPhotoInSlot(
         ctx,
         liveVideo,
         slotX,
@@ -411,9 +431,10 @@ export function renderPhotoStrip(
         STRIP_SLOT_HEIGHT,
         color,
         mirrorLive,
+        isCircle,
       );
     } else if (slotPhoto) {
-      drawCoverPhotoInRect(
+      drawCoverPhotoInSlot(
         ctx,
         slotPhoto,
         slotX,
@@ -422,48 +443,84 @@ export function renderPhotoStrip(
         STRIP_SLOT_HEIGHT,
         color,
         false,
+        isCircle,
         pixelCache,
       );
-    } else {
-      // Clean editorial slot placeholder when not yet captured
+    } else if (!transparentEmptySlots) {
+      // Optional solid dark fill if caller explicitly disables transparent cutouts
       ctx.save();
-      ctx.strokeStyle = 'rgba(216, 184, 114, 0.25)';
+      if (isCircle) {
+        ctx.beginPath();
+        ctx.arc(slotCx, slotCy, circleRadius, 0, Math.PI * 2);
+      } else {
+        drawRoundedRectPath(ctx, slotX, slotY, STRIP_SLOT_WIDTH, STRIP_SLOT_HEIGHT, 14);
+      }
+      const slotBg = ctx.createLinearGradient(slotX, slotY, slotX, slotY + STRIP_SLOT_HEIGHT);
+      slotBg.addColorStop(0, theme.id === 'ivory' ? '#1A4433' : '#183C2E');
+      slotBg.addColorStop(1, theme.id === 'ivory' ? '#102C21' : '#0D241B');
+      ctx.fillStyle = slotBg;
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Preview-only subtle guide inside hollow slots (never drawn on exported transparent PNGs)
+    if (!isLiveTarget && !slotPhoto && !isExport) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(216, 184, 114, 0.38)';
       ctx.lineWidth = 2;
       ctx.setLineDash([10, 10]);
-      drawRoundedRectPath(
-        ctx,
-        slotX + 18,
-        slotY + 18,
-        STRIP_SLOT_WIDTH - 36,
-        STRIP_SLOT_HEIGHT - 36,
-        10,
-      );
+      if (isCircle) {
+        ctx.beginPath();
+        ctx.arc(slotCx, slotCy, circleRadius - 14, 0, Math.PI * 2);
+      } else {
+        drawRoundedRectPath(
+          ctx,
+          slotX + 18,
+          slotY + 18,
+          STRIP_SLOT_WIDTH - 36,
+          STRIP_SLOT_HEIGHT - 36,
+          10,
+        );
+      }
       ctx.stroke();
       ctx.setLineDash([]);
 
-      ctx.fillStyle = 'rgba(243, 229, 190, 0.72)';
-      ctx.font = '700 46px "Playfair Display", Georgia, serif';
+      ctx.fillStyle = 'rgba(243, 229, 190, 0.85)';
+      ctx.font = '700 44px "Playfair Display", Georgia, serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`0${i + 1}`, width / 2, slotY + STRIP_SLOT_HEIGHT / 2 - 18);
+      ctx.fillText(`0${i + 1}`, slotCx, slotCy - 18);
 
-      ctx.fillStyle = 'rgba(216, 184, 114, 0.65)';
-      ctx.font = '500 20px "Be Vietnam Pro", system-ui, sans-serif';
-      ctx.fillText(
-        `Khung ảnh số ${i + 1}`,
-        width / 2,
-        slotY + STRIP_SLOT_HEIGHT / 2 + 28,
-      );
+      ctx.fillStyle = 'rgba(216, 184, 114, 0.82)';
+      ctx.font = '500 19px "Be Vietnam Pro", system-ui, sans-serif';
+      ctx.fillText(`Vùng rỗng · Ảnh ${i + 1}`, slotCx, slotCy + 26);
       ctx.restore();
     }
 
     // Gold frame around each photo slot
     ctx.save();
-    ctx.strokeStyle =
-      isLiveTarget && !isExport ? '#F8ECC8' : goldGrad;
-    ctx.lineWidth = isLiveTarget && !isExport ? 5 : 3.4;
-    drawRoundedRectPath(ctx, slotX, slotY, STRIP_SLOT_WIDTH, STRIP_SLOT_HEIGHT, 14);
-    ctx.stroke();
+    ctx.strokeStyle = isLiveTarget && !isExport ? '#F8ECC8' : goldGrad;
+    if (isCircle) {
+      ctx.lineWidth = isLiveTarget && !isExport ? 5.5 : 4.2;
+      ctx.beginPath();
+      ctx.arc(slotCx, slotCy, circleRadius + 2, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(slotCx, slotCy, circleRadius + 11, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Flanking Kate Coffee festive accents on left & right of circular cutout
+      drawMiniBlossom(ctx, 112, slotCy - 36, 15, i * 0.6, theme);
+      drawMiniCoffeeBean(ctx, 118, slotCy + 34, -0.45, 0.85, theme.holeBg);
+      drawMiniBlossom(ctx, width - 112, slotCy + 36, 15, -i * 0.6, theme);
+      drawMiniCoffeeBean(ctx, width - 118, slotCy - 34, 0.45, 0.85, theme.holeBg);
+    } else {
+      ctx.lineWidth = isLiveTarget && !isExport ? 5 : 3.4;
+      drawRoundedRectPath(ctx, slotX, slotY, STRIP_SLOT_WIDTH, STRIP_SLOT_HEIGHT, 14);
+      ctx.stroke();
+    }
     ctx.restore();
 
     // Small festive divider dot / blossom between slots

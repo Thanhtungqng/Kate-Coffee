@@ -1,4 +1,6 @@
 import React from 'react';
+import {Download} from 'lucide-react';
+import {CustomCutoutMode} from '../lib/frameRenderer';
 import {
   BoothLayoutMode,
   ColorAdjustState,
@@ -36,13 +38,20 @@ interface ControlDeckProps {
   onTextChange: (field: keyof FrameTexts, value: string) => void;
   onResetTexts: () => void;
   customFrameStatus: string;
+  customCutoutMode: CustomCutoutMode;
+  onCustomCutoutModeChange: (mode: CustomCutoutMode) => void;
   blackThreshold: number;
   onBlackThresholdChange: (val: number) => void;
   edgeFeather: number;
   onEdgeFeatherChange: (val: number) => void;
+  customCircleRadius: number;
+  onCustomCircleRadiusChange: (val: number) => void;
+  customCircleOffsetY: number;
+  onCustomCircleOffsetYChange: (val: number) => void;
   onTriggerCustomFrameUpload: () => void;
   onReprocessCustomFrame: () => void;
   onRemoveCustomFrame: () => void;
+  onExportTransparentFrame: () => void;
   gallery: GalleryItem[];
   onSelectGalleryItem: (item: GalleryItem) => void;
   onClearGallery: () => void;
@@ -73,13 +82,20 @@ export const ControlDeck: React.FC<ControlDeckProps> = ({
   onTextChange,
   onResetTexts,
   customFrameStatus,
+  customCutoutMode,
+  onCustomCutoutModeChange,
   blackThreshold,
   onBlackThresholdChange,
   edgeFeather,
   onEdgeFeatherChange,
+  customCircleRadius,
+  onCustomCircleRadiusChange,
+  customCircleOffsetY,
+  onCustomCircleOffsetYChange,
   onTriggerCustomFrameUpload,
   onReprocessCustomFrame,
   onRemoveCustomFrame,
+  onExportTransparentFrame,
   gallery,
   onSelectGalleryItem,
   onClearGallery,
@@ -459,19 +475,29 @@ export const ControlDeck: React.FC<ControlDeckProps> = ({
                   />
                 </div>
 
-                <button
-                  type="button"
-                  onClick={onResetTexts}
-                  className="touch-target w-full py-2 rounded-xl border border-kate-gold/25 text-xs text-kate-gold hover:bg-kate-cardSoft/60 transition"
-                >
-                  Khôi phục chữ &amp; màu gốc
-                </button>
+                <div className="grid grid-cols-1 gap-2">
+                  <button
+                    type="button"
+                    onClick={onExportTransparentFrame}
+                    className="touch-target w-full py-2.5 px-3 rounded-xl bg-kate-gold/20 hover:bg-kate-gold/30 border border-kate-gold/45 text-xs font-semibold text-kate-goldLight transition flex items-center justify-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5 text-kate-gold shrink-0" />
+                    <span>Tải khung khoét rỗng (PNG trong suốt)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onResetTexts}
+                    className="touch-target w-full py-2 rounded-xl border border-kate-gold/25 text-xs text-kate-gold hover:bg-kate-cardSoft/60 transition"
+                  >
+                    Khôi phục chữ &amp; màu gốc
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="space-y-3">
                 <div className="rounded-2xl bg-kate-bg/60 border border-kate-gold/20 p-3 text-xs text-kate-goldLight/80 leading-relaxed">
-                  Tải file khung gốc (PNG/JPG có vòng tròn đen ở giữa). Ứng dụng sẽ tự động tách
-                  vùng đen để lồng ảnh của bạn.
+                  Tải ảnh khung (PNG/JPG). Ứng dụng sẽ tự động khoét rỗng phần giữa thành trong suốt
+                  (hoặc khoét tròn chuẩn tâm) để lồng ảnh vào.
                 </div>
                 <button
                   type="button"
@@ -482,31 +508,106 @@ export const ControlDeck: React.FC<ControlDeckProps> = ({
                 </button>
                 <p className="text-[11px] text-kate-gold/80">{customFrameStatus}</p>
 
-                <div className="space-y-3 pt-1">
-                  <div>
-                    <div className="flex justify-between text-xs mb-1">
-                      <label htmlFor="thresholdSlider" className="text-kate-goldLight/90">
-                        Ngưỡng tách vùng đen
-                      </label>
-                      <span className="text-kate-gold font-semibold tabular-nums">
-                        {blackThreshold}
-                      </span>
-                    </div>
-                    <input
-                      id="thresholdSlider"
-                      type="range"
-                      min={8}
-                      max={90}
-                      step={1}
-                      value={blackThreshold}
-                      onChange={(e) => onBlackThresholdChange(Number(e.target.value))}
-                      className="gold-slider"
-                    />
+                {/* Cutout Method Switcher */}
+                <div>
+                  <p className="text-xs text-kate-goldLight/85 mb-1.5">Kiểu khoét rỗng phần giữa</p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onCustomCutoutModeChange('auto')}
+                      className={`touch-target py-2 px-2 rounded-xl border text-xs font-semibold transition whitespace-nowrap ${
+                        customCutoutMode === 'auto'
+                          ? 'bg-kate-gold text-kate-bg border-kate-gold'
+                          : 'bg-kate-bg/60 text-kate-goldLight border-kate-gold/25 hover:bg-kate-cardSoft/70'
+                      }`}
+                    >
+                      Tự động tách màu
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onCustomCutoutModeChange('circle')}
+                      className={`touch-target py-2 px-2 rounded-xl border text-xs font-semibold transition whitespace-nowrap ${
+                        customCutoutMode === 'circle'
+                          ? 'bg-kate-gold text-kate-bg border-kate-gold'
+                          : 'bg-kate-bg/60 text-kate-goldLight border-kate-gold/25 hover:bg-kate-cardSoft/70'
+                      }`}
+                    >
+                      Khoét tròn chuẩn tâm
+                    </button>
                   </div>
+                </div>
+
+                <div className="space-y-3 pt-1">
+                  {customCutoutMode === 'auto' ? (
+                    <div>
+                      <div className="flex justify-between text-xs mb-1">
+                        <label htmlFor="thresholdSlider" className="text-kate-goldLight/90">
+                          Ngưỡng tách màu giữa
+                        </label>
+                        <span className="text-kate-gold font-semibold tabular-nums">
+                          {blackThreshold}
+                        </span>
+                      </div>
+                      <input
+                        id="thresholdSlider"
+                        type="range"
+                        min={8}
+                        max={90}
+                        step={1}
+                        value={blackThreshold}
+                        onChange={(e) => onBlackThresholdChange(Number(e.target.value))}
+                        className="gold-slider"
+                      />
+                    </div>
+                  ) : (
+                    <>
+                      <div>
+                        <div className="flex justify-between text-xs mb-1">
+                          <label htmlFor="circleRadiusSlider" className="text-kate-goldLight/90">
+                            Bán kính lỗ khoét tròn
+                          </label>
+                          <span className="text-kate-gold font-semibold tabular-nums">
+                            {customCircleRadius}px
+                          </span>
+                        </div>
+                        <input
+                          id="circleRadiusSlider"
+                          type="range"
+                          min={200}
+                          max={520}
+                          step={2}
+                          value={customCircleRadius}
+                          onChange={(e) => onCustomCircleRadiusChange(Number(e.target.value))}
+                          className="gold-slider"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex justify-between text-xs mb-1">
+                          <label htmlFor="circleOffsetYSlider" className="text-kate-goldLight/90">
+                            Dịch tâm lỗ theo chiều dọc
+                          </label>
+                          <span className="text-kate-gold font-semibold tabular-nums">
+                            {customCircleOffsetY > 0 ? `+${customCircleOffsetY}` : customCircleOffsetY}px
+                          </span>
+                        </div>
+                        <input
+                          id="circleOffsetYSlider"
+                          type="range"
+                          min={-180}
+                          max={180}
+                          step={2}
+                          value={customCircleOffsetY}
+                          onChange={(e) => onCustomCircleOffsetYChange(Number(e.target.value))}
+                          className="gold-slider"
+                        />
+                      </div>
+                    </>
+                  )}
+
                   <div>
                     <div className="flex justify-between text-xs mb-1">
                       <label htmlFor="featherSlider" className="text-kate-goldLight/90">
-                        Làm mềm viền
+                        Làm mềm viền khoét
                       </label>
                       <span className="text-kate-gold font-semibold tabular-nums">
                         {edgeFeather}px
@@ -529,7 +630,7 @@ export const ControlDeck: React.FC<ControlDeckProps> = ({
                       onClick={onReprocessCustomFrame}
                       className="touch-target py-2 rounded-xl border border-kate-gold/30 bg-kate-cardSoft text-xs text-kate-goldLight hover:brightness-110 transition whitespace-nowrap"
                     >
-                      Tách lại nền đen
+                      Khoét rỗng lại
                     </button>
                     <button
                       type="button"
@@ -539,6 +640,14 @@ export const ControlDeck: React.FC<ControlDeckProps> = ({
                       Xóa khung tải lên
                     </button>
                   </div>
+                  <button
+                    type="button"
+                    onClick={onExportTransparentFrame}
+                    className="touch-target w-full py-2.5 px-3 rounded-xl bg-kate-gold/20 hover:bg-kate-gold/30 border border-kate-gold/45 text-xs font-semibold text-kate-goldLight transition flex items-center justify-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5 text-kate-gold shrink-0" />
+                    <span>Tải khung đã khoét rỗng (PNG)</span>
+                  </button>
                 </div>
               </div>
             )}

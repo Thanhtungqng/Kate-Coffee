@@ -7,6 +7,7 @@ interface SaveModalProps {
   imageUrl: string | null;
   filename: string;
   title?: string;
+  isTransparentTemplate?: boolean;
   onClose: () => void;
   onShare: () => void;
 }
@@ -16,16 +17,19 @@ export const SaveModal: React.FC<SaveModalProps> = ({
   imageUrl,
   filename,
   title = 'Ảnh Kate Coffee 1200×1200',
+  isTransparentTemplate = false,
   onClose,
   onShare,
 }) => {
   if (!isOpen || !imageUrl) return null;
 
-  const hintText = isIOS()
-    ? 'Trên iPhone / iPad: Bấm “Lưu vào Ảnh / Chia sẻ” → chọn “Lưu hình ảnh”, hoặc nhấn giữ trực tiếp vào bức ảnh phía trên → chọn “Lưu vào Ảnh”.'
-    : isAndroid()
-      ? 'Trên Android: Bấm “Tải file PNG” để lưu vào thư viện Tải xuống / Ảnh, hoặc bấm “Lưu vào Ảnh / Chia sẻ” để gửi ngay qua Zalo / Facebook.'
-      : 'Bấm “Tải file PNG” để lưu ảnh chất lượng cao, hoặc “Lưu vào Ảnh / Chia sẻ” để chia sẻ nhanh.';
+  const hintText = isTransparentTemplate
+    ? 'Khung PNG đã khoét rỗng hoàn toàn phần giữa (nền trong suốt alpha = 0). Tải về để lồng ảnh trên Canva, CapCut, Photoshop hoặc gửi cho khách hàng.'
+    : isIOS()
+      ? 'Trên iPhone / iPad: Bấm “Lưu vào Ảnh / Chia sẻ” → chọn “Lưu hình ảnh”, hoặc nhấn giữ trực tiếp vào bức ảnh phía trên → chọn “Lưu vào Ảnh”.'
+      : isAndroid()
+        ? 'Trên Android: Bấm “Tải file PNG” để lưu vào thư viện Tải xuống / Ảnh, hoặc bấm “Lưu vào Ảnh / Chia sẻ” để gửi ngay qua Zalo / Facebook.'
+        : 'Bấm “Tải file PNG” để lưu ảnh chất lượng cao, hoặc “Lưu vào Ảnh / Chia sẻ” để chia sẻ nhanh.';
 
   return (
     <div
@@ -55,7 +59,7 @@ export const SaveModal: React.FC<SaveModalProps> = ({
           </button>
         </div>
 
-        <div className="rounded-2xl overflow-hidden border border-kate-gold/25 bg-black/40 flex items-center justify-center p-2">
+        <div className="rounded-2xl overflow-hidden border border-kate-gold/25 transparency-grid flex items-center justify-center p-2">
           <img
             src={imageUrl}
             alt="Ảnh Kate Coffee Tết Đinh Mùi 2027"

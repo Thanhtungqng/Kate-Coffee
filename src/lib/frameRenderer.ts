@@ -556,6 +556,14 @@ export function buildDefaultOverlayCanvas(
   drawLuckyKnot(ctx, CIRCLE_CX - RING_INNER_RADIUS - 9, CIRCLE_CY, 0.88);
   drawLuckyKnot(ctx, CIRCLE_CX + RING_INNER_RADIUS + 9, CIRCLE_CY, 0.88);
 
+  // Final clean alpha punch inside the inner gold ring so no blossom petal leaks into the photo hole
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.beginPath();
+  ctx.arc(CIRCLE_CX, CIRCLE_CY, PHOTO_CLIP_RADIUS, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
   const logoGrad = createGoldGradient(ctx, 560, 38, 640, 120);
   drawKateLogo(ctx, CIRCLE_CX, 38, logoGrad);
 
@@ -588,17 +596,67 @@ export function buildDefaultOverlayCanvas(
   return c;
 }
 
+export type CustomCutoutMode = 'auto' | 'circle';
+
+export interface CustomCutoutOptions {
+  mode?: CustomCutoutMode;
+  threshold: number;
+  feather: number;
+  circleRadius?: number;
+  circleOffsetY?: number;
+}
+
+function punchGeometricCircleHole(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  feather: number,
+): CustomHole {
+  const f = Math.max(0, Math.min(20, feather));
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-out';
+  if (f > 0) {
+    const innerR = Math.max(10, radius - f);
+    const grad = ctx.createRadialGradient(cx, cy, innerR, cx, cy, radius + f);
+    grad.addColorStop(0, 'rgba(0,0,0,1)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius + f, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.fillStyle = '#000';
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+  return {cx, cy, r: radius};
+}
+
 export function processCustomFrame(
   img: HTMLImageElement,
-  threshold: number,
-  feather: number,
-): {canvas: HTMLCanvasElement; hole: CustomHole; ok: boolean} {
+  options: CustomCutoutOptions,
+): {canvas: HTMLCanvasElement; hole: CustomHole; ok: boolean; methodUsed: 'alpha' | 'flood' | 'circle'} {
+  const {
+    mode = 'auto',
+    threshold,
+    feather,
+    circleRadius = PHOTO_CLIP_RADIUS,
+    circleOffsetY = CIRCLE_CY - DESIGN_SIZE / 2,
+  } = options;
+
   const c = document.createElement('canvas');
   c.width = DESIGN_SIZE;
   c.height = DESIGN_SIZE;
   const ctx = c.getContext('2d', {willReadFrequently: true});
-  const defaultHole: CustomHole = {cx: CIRCLE_CX, cy: CIRCLE_CY, r: PHOTO_CLIP_RADIUS};
-  if (!ctx) return {canvas: c, hole: defaultHole, ok: false};
+  const defaultHole: CustomHole = {
+    cx: CIRCLE_CX,
+    cy: DESIGN_SIZE / 2 + circleOffsetY,
+    r: circleRadius,
+  };
+  if (!ctx) return {canvas: c, hole: defaultHole, ok: false, methodUsed: 'circle'};
 
   const iw = img.naturalWidth || img.width;
   const ih = img.naturalHeight || img.height;
@@ -607,75 +665,162 @@ export function processCustomFrame(
   const dh = ih * scale;
   ctx.drawImage(img, (DESIGN_SIZE - dw) / 2, (DESIGN_SIZE - dh) / 2, dw, dh);
 
+  // Explicit geometric circular cutout right through the center
+  if (mode === 'circle') {
+    const hole = punchGeometricCircleHole(
+      ctx,
+      CIRCLE_CX,
+      DESIGN_SIZE / 2 + circleOffsetY,
+      circleRadius,
+      feather,
+    );
+    return {canvas: c, hole, ok: true, methodUsed: 'circle'};
+  }
+
   const imgData = ctx.getImageData(0, 0, DESIGN_SIZE, DESIGN_SIZE);
   const data = imgData.data;
   const total = DESIGN_SIZE * DESIGN_SIZE;
-  const visited = new Uint8Array(total);
-  const isBlack = (idx: number) => {
-    const p = idx * 4;
-    return 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2] <= threshold;
-  };
+  const centerX = Math.floor(DESIGN_SIZE / 2);
+  const centerY = Math.floor(DESIGN_SIZE / 2 + circleOffsetY * 0.5);
+  const centerIdx = centerY * DESIGN_SIZE + centerX;
 
-  let seedIdx = Math.floor(DESIGN_SIZE / 2) * DESIGN_SIZE + Math.floor(DESIGN_SIZE / 2);
-  if (!isBlack(seedIdx)) {
-    let found = false;
-    for (let radius = 10; radius < 260 && !found; radius += 12) {
-      for (let a = 0; a < 16; a++) {
-        const sx = Math.round(DESIGN_SIZE / 2 + Math.cos((a * Math.PI) / 8) * radius);
-        const sy = Math.round(DESIGN_SIZE / 2 + Math.sin((a * Math.PI) / 8) * radius);
-        const idx = sy * DESIGN_SIZE + sx;
-        if (sx >= 0 && sx < DESIGN_SIZE && sy >= 0 && sy < DESIGN_SIZE && isBlack(idx)) {
-          seedIdx = idx;
-          found = true;
-          break;
-        }
+  // 1. If the uploaded PNG already has a transparent center, preserve it & detect its hole bounds
+  if (data[centerIdx * 4 + 3] < 32) {
+    const visited = new Uint8Array(total);
+    const queue = new Int32Array(total);
+    let head = 0;
+    let tail = 0;
+    queue[tail++] = centerIdx;
+    visited[centerIdx] = 1;
+    let minX = DESIGN_SIZE;
+    let maxX = 0;
+    let minY = DESIGN_SIZE;
+    let maxY = 0;
+
+    while (head < tail) {
+      const curr = queue[head++];
+      const cx = curr % DESIGN_SIZE;
+      const cy = (curr - cx) / DESIGN_SIZE;
+      if (cx < minX) minX = cx;
+      if (cx > maxX) maxX = cx;
+      if (cy < minY) minY = cy;
+      if (cy > maxY) maxY = cy;
+
+      if (cx > 0 && !visited[curr - 1] && data[(curr - 1) * 4 + 3] < 40) {
+        visited[curr - 1] = 1;
+        queue[tail++] = curr - 1;
+      }
+      if (cx < DESIGN_SIZE - 1 && !visited[curr + 1] && data[(curr + 1) * 4 + 3] < 40) {
+        visited[curr + 1] = 1;
+        queue[tail++] = curr + 1;
+      }
+      if (cy > 0 && !visited[curr - DESIGN_SIZE] && data[(curr - DESIGN_SIZE) * 4 + 3] < 40) {
+        visited[curr - DESIGN_SIZE] = 1;
+        queue[tail++] = curr - DESIGN_SIZE;
+      }
+      if (
+        cy < DESIGN_SIZE - 1 &&
+        !visited[curr + DESIGN_SIZE] &&
+        data[(curr + DESIGN_SIZE) * 4 + 3] < 40
+      ) {
+        visited[curr + DESIGN_SIZE] = 1;
+        queue[tail++] = curr + DESIGN_SIZE;
       }
     }
-    if (!found) {
-      return {canvas: c, hole: defaultHole, ok: false};
+
+    const w = maxX - minX;
+    const h = maxY - minY;
+    if (w > 180 && h > 180 && w < DESIGN_SIZE * 0.96 && h < DESIGN_SIZE * 0.96) {
+      return {
+        canvas: c,
+        hole: {cx: (minX + maxX) / 2, cy: (minY + maxY) / 2, r: Math.max(w, h) / 2 + 4},
+        ok: true,
+        methodUsed: 'alpha',
+      };
     }
   }
+
+  // 2. Smart center-color flood fill (works for black, white, gray, or any solid-color center circle)
+  const seedR = data[centerIdx * 4];
+  const seedG = data[centerIdx * 4 + 1];
+  const seedB = data[centerIdx * 4 + 2];
+  const colorTolSq = Math.pow(Math.max(18, threshold * 2.1), 2);
+  const visited = new Uint8Array(total);
+  const matchesSeed = (idx: number) => {
+    const p = idx * 4;
+    const dr = data[p] - seedR;
+    const dg = data[p + 1] - seedG;
+    const db = data[p + 2] - seedB;
+    return dr * dr + dg * dg + db * db <= colorTolSq;
+  };
 
   const queue = new Int32Array(total);
   let head = 0;
   let tail = 0;
-  queue[tail++] = seedIdx;
-  visited[seedIdx] = 1;
+  queue[tail++] = centerIdx;
+  visited[centerIdx] = 1;
 
   let minX = DESIGN_SIZE;
   let maxX = 0;
   let minY = DESIGN_SIZE;
   let maxY = 0;
+  let touchedEdge = false;
 
   while (head < tail) {
     const curr = queue[head++];
     const cx = curr % DESIGN_SIZE;
     const cy = (curr - cx) / DESIGN_SIZE;
+    if (cx === 0 || cy === 0 || cx === DESIGN_SIZE - 1 || cy === DESIGN_SIZE - 1) {
+      touchedEdge = true;
+    }
     if (cx < minX) minX = cx;
     if (cx > maxX) maxX = cx;
     if (cy < minY) minY = cy;
     if (cy > maxY) maxY = cy;
-    data[curr * 4 + 3] = 0;
 
-    if (cx > 0 && !visited[curr - 1] && isBlack(curr - 1)) {
+    if (cx > 0 && !visited[curr - 1] && matchesSeed(curr - 1)) {
       visited[curr - 1] = 1;
       queue[tail++] = curr - 1;
     }
-    if (cx < DESIGN_SIZE - 1 && !visited[curr + 1] && isBlack(curr + 1)) {
+    if (cx < DESIGN_SIZE - 1 && !visited[curr + 1] && matchesSeed(curr + 1)) {
       visited[curr + 1] = 1;
       queue[tail++] = curr + 1;
     }
-    if (cy > 0 && !visited[curr - DESIGN_SIZE] && isBlack(curr - DESIGN_SIZE)) {
+    if (cy > 0 && !visited[curr - DESIGN_SIZE] && matchesSeed(curr - DESIGN_SIZE)) {
       visited[curr - DESIGN_SIZE] = 1;
       queue[tail++] = curr - DESIGN_SIZE;
     }
-    if (cy < DESIGN_SIZE - 1 && !visited[curr + DESIGN_SIZE] && isBlack(curr + DESIGN_SIZE)) {
+    if (cy < DESIGN_SIZE - 1 && !visited[curr + DESIGN_SIZE] && matchesSeed(curr + DESIGN_SIZE)) {
       visited[curr + DESIGN_SIZE] = 1;
       queue[tail++] = curr + DESIGN_SIZE;
     }
   }
 
+  const w = maxX - minX;
+  const h = maxY - minY;
+  const validFloodHole =
+    !touchedEdge && w > 200 && h > 200 && w < DESIGN_SIZE * 0.94 && h < DESIGN_SIZE * 0.94;
+
+  if (!validFloodHole) {
+    // Clean geometric circular center cutout fallback so the center is ALWAYS hollowed out
+    const hole = punchGeometricCircleHole(
+      ctx,
+      CIRCLE_CX,
+      DESIGN_SIZE / 2 + circleOffsetY,
+      circleRadius,
+      feather,
+    );
+    return {canvas: c, hole, ok: true, methodUsed: 'circle'};
+  }
+
+  // Apply transparent alpha to the flood-filled center
+  for (let i = 0; i < tail; i++) {
+    data[queue[i] * 4 + 3] = 0;
+  }
+
+  // Feather perimeter pixels smoothly
   if (feather > 0) {
+    const softBand = Math.max(36, threshold * 1.4);
     for (
       let y = Math.max(feather, minY - feather);
       y <= Math.min(DESIGN_SIZE - 1 - feather, maxY + feather);
@@ -702,9 +847,10 @@ export function processCustomFrame(
         }
         if (near) {
           const p = idx * 4;
-          const lum = 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
-          if (lum < threshold + 45) {
-            data[p + 3] = Math.round(data[p + 3] * Math.max(0.15, (lum - threshold) / 45));
+          const dist = Math.hypot(data[p] - seedR, data[p + 1] - seedG, data[p + 2] - seedB);
+          const edgeDist = dist - Math.sqrt(colorTolSq);
+          if (edgeDist < softBand) {
+            data[p + 3] = Math.round(data[p + 3] * Math.max(0.15, Math.max(0, edgeDist) / softBand));
           }
         }
       }
@@ -712,14 +858,12 @@ export function processCustomFrame(
   }
 
   ctx.putImageData(imgData, 0, 0);
-  const w = maxX - minX;
-  const h = maxY - minY;
-  const hole: CustomHole =
-    w > 220 && h > 220 && w < DESIGN_SIZE * 0.96
-      ? {cx: (minX + maxX) / 2, cy: (minY + maxY) / 2, r: Math.max(w, h) / 2 + 4}
-      : defaultHole;
-
-  return {canvas: c, hole, ok: true};
+  const hole: CustomHole = {
+    cx: (minX + maxX) / 2,
+    cy: (minY + maxY) / 2,
+    r: Math.max(w, h) / 2 + 4,
+  };
+  return {canvas: c, hole, ok: true, methodUsed: 'flood'};
 }
 
 export function drawFaceGuideOverlay(ctx: CanvasRenderingContext2D, hole: CustomHole): void {
